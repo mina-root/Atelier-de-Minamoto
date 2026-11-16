@@ -2,7 +2,7 @@ import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef, useState, Suspense, useEffect } from 'react';
 import * as THREE from 'three';
 import { Html, Image as DreiImage } from '@react-three/drei';
-import { aboutData, contentPoolData, requestTextDataArray, termsTextDataArray, reportTextDataArray, boothDataArray, type GridItemData, type IllustrationItem } from '../data';
+import { aboutData, contentPoolData, requestTextDataArray, termsTextDataArray, reportTextDataArray, type GridItemData, type IllustrationItem } from '../data';
 import { THEME } from '../theme';
 import { PaperMaterial } from './PaperMaterial';
 import { MetalMaterial } from './MetalMaterial';
@@ -19,12 +19,90 @@ interface Rect {
   isContentEligible: boolean;
 }
 
+interface SocialLink {
+  id: string;
+  desktopPosition: [number, number, number];
+  mobilePosition: [number, number, number];
+  iconPath: string;
+  logoPath?: string;
+  url: string;
+  iconSize?: [number, number];
+  timeOffset: number;
+}
+
+type WallMaterial = THREE.MeshStandardMaterial & {
+  uniforms?: {
+    uLightPos: { value: THREE.Vector3 };
+  };
+};
+
+type OverlayObject = THREE.Object3D & {
+  material?: THREE.Material | THREE.Material[];
+  fillOpacity?: number;
+};
+
 const TILE_W = THEME.layout.tileWidth;
 const TILE_H = THEME.layout.tileHeight;
 const MIN_BLOCK_SIZE = THEME.layout.minBlockSize;
 
-function intersects(r1: any, r2: any) {
+const SOCIAL_LINKS: SocialLink[] = [
+  {
+    id: 'x',
+    desktopPosition: [-1.5, -1.8, 0.5],
+    mobilePosition: [-1.3, -2.2, 0.5],
+    iconPath: 'x_logo.png',
+    url: 'https://x.com/mina_Root',
+    timeOffset: 0,
+  },
+  {
+    id: 'pixiv',
+    desktopPosition: [-0.7, -1.8, 0.55],
+    mobilePosition: [-0.6, -2.2, 0.55],
+    iconPath: 'pixiv_icon.png',
+    logoPath: 'pixiv_logo.png',
+    url: 'https://www.pixiv.net/users/87371443',
+    timeOffset: 0.5,
+  },
+  {
+    id: 'skeb',
+    desktopPosition: [0.3, -1.8, 0.45],
+    mobilePosition: [0.3, -2.2, 0.45],
+    iconPath: 'skeb.svg',
+    url: 'https://skeb.jp/@mina_Root',
+    iconSize: [2, 0.6],
+    timeOffset: 1,
+  },
+  {
+    id: 'soundcloud',
+    desktopPosition: [1.3, -1.8, 0.58],
+    mobilePosition: [-1, -3.2, 0.58],
+    iconPath: 'soundcloud.png',
+    url: 'https://soundcloud.com/mina_root',
+    iconSize: [1.6, 0.8],
+    timeOffset: 1.5,
+  },
+];
+
+const resolvePublicAsset = (path: string) => `${BASE_URL}${path}`;
+
+function intersects(r1: Pick<Rect, 'x' | 'y' | 'w' | 'h'>, r2: Pick<Rect, 'x' | 'y' | 'w' | 'h'>) {
   return !(r2.x >= r1.x + r1.w || r2.x + r2.w <= r1.x || r2.y >= r1.y + r1.h || r2.y + r2.h <= r1.y);
+}
+
+function getDataItem(dataIndex: number): GridItemData | null {
+  if (dataIndex >= 80 && dataIndex < 80 + requestTextDataArray.length) {
+    return requestTextDataArray[dataIndex - 80];
+  }
+  if (dataIndex === 90) return termsTextDataArray[0] ?? null;
+  if (dataIndex === 91) return reportTextDataArray[0] ?? null;
+  if (dataIndex < 10) return aboutData[dataIndex] ?? null;
+  if (dataIndex >= 20 && dataIndex < 20 + contentPoolData.length) {
+    return contentPoolData[dataIndex - 20].content;
+  }
+  if (dataIndex >= 50 && dataIndex < 50 + contentPoolData.length) {
+    return contentPoolData[dataIndex - 50].desc ?? null;
+  }
+  return null;
 }
 
 // --- Layout Logic ---
@@ -357,7 +435,7 @@ function useEngraveTexture(text: string, font: string) {
 
 function EmptyBlock({ rect }: { rect: Rect }) {
   const meshRef = useRef<THREE.Mesh>(null);
-  const matRef = useRef<any>(null);
+  const matRef = useRef<WallMaterial>(null);
   const cx = rect.x + rect.w / 2;
   const cy = rect.y + rect.h / 2;
 
@@ -371,7 +449,7 @@ function EmptyBlock({ rect }: { rect: Rect }) {
     }
   });
 
-  const color = (rect.dataIndex % 4 === 0) ? (THEME.colors as any).blockEmptyAccent : THEME.colors.blockEmpty;
+  const color = rect.dataIndex % 4 === 0 ? THEME.colors.blockEmptyAccent : THEME.colors.blockEmpty;
 
   return (
     <mesh 
@@ -414,7 +492,7 @@ interface WallBlockProps {
 
 function WallBlock({ uid, rect, data, onClick, illustrationItem, onIllustrationClick, onTextClick, onReportClick, isModalOpen, engraveTexture }: WallBlockProps) {
   const meshRef = useRef<THREE.Mesh>(null);
-  const matRef = useRef<any>(null);
+  const matRef = useRef<WallMaterial>(null);
   const overlaysRef = useRef<THREE.Group>(null);
   const pointerDownPos = useRef<{ x: number, y: number } | null>(null);
   const [hovered, setHovered] = useState(false);
@@ -472,10 +550,14 @@ function WallBlock({ uid, rect, data, onClick, illustrationItem, onIllustrationC
 
     if (overlaysRef.current) {
       overlaysRef.current.traverse((c) => {
-        if ((c as any).material) {
-          (c as any).material.transparent = true;
-          (c as any).material.opacity = opacityRef.current;
-          if ((c as any).fillOpacity !== undefined) (c as any).fillOpacity = opacityRef.current;
+        const overlay = c as OverlayObject;
+        if (overlay.material) {
+          const materials = Array.isArray(overlay.material) ? overlay.material : [overlay.material];
+          materials.forEach((material) => {
+            material.transparent = true;
+            material.opacity = opacityRef.current;
+          });
+          if (overlay.fillOpacity !== undefined) overlay.fillOpacity = opacityRef.current;
         }
       });
     }
@@ -630,8 +712,7 @@ function IndependentEmbed({ rect, data, illustrationItem, isMobile }: { rect: Re
   );
 }
 
-40
- function AcrylicKeyHolder({ position, iconUrl, logoUrl, linkUrl, iconSize = [0.8, 0.8], timeOffset = 0, isModalOpen }: { position: [number, number, number], iconUrl: string, logoUrl?: string, linkUrl: string, iconSize?: [number, number], timeOffset?: number, isModalOpen?: boolean }) {
+function AcrylicKeyHolder({ position, iconUrl, logoUrl, linkUrl, iconSize = [0.8, 0.8], timeOffset = 0, isModalOpen }: { position: [number, number, number], iconUrl: string, logoUrl?: string, linkUrl: string, iconSize?: [number, number], timeOffset?: number, isModalOpen?: boolean }) {
   const groupRef = useRef<THREE.Group>(null);
   const logoGroupRef = useRef<THREE.Group>(null);
   const pointerDownPos = useRef<{ x: number, y: number } | null>(null);
@@ -767,38 +848,20 @@ export function InfiniteWall({
     });
   });
 
-   const handleBlockClick = (_uid: string) => {
-    // console.log('Block clicked:', _uid);
-  };
+  const handleBlockClick = () => {};
 
   const renderTile = (idx: number) => {
     return (
       <group key={idx} ref={(el) => (tilesRef.current[idx] = el as THREE.Group)}>
         {layout.map((rect) => {
-          let dataItem: GridItemData | null = null;
-          let illustItem: IllustrationItem | undefined;
-
-          if (rect.dataIndex >= 80 && rect.dataIndex < 80 + requestTextDataArray.length) {
-            dataItem = requestTextDataArray[rect.dataIndex - 80];
-          } else if (rect.dataIndex >= 90 && rect.dataIndex < 90 + termsTextDataArray.length + reportTextDataArray.length + boothDataArray.length) {
-            if (rect.dataIndex === 90) {
-              dataItem = termsTextDataArray[0];
-            } else if (rect.dataIndex === 91) {
-              dataItem = reportTextDataArray[0];
-            }
-          } else if (rect.dataIndex < 10) {
-            dataItem = aboutData[rect.dataIndex] || { type: 'empty' };
-            illustItem = dataItem?.illustrationItems?.[0]; 
-          } else if (rect.dataIndex >= 20 && rect.dataIndex < 20 + contentPoolData.length) {
-            dataItem = contentPoolData[rect.dataIndex - 20].content;
-            illustItem = dataItem?.illustrationItems?.[0]; 
-          } else if (rect.dataIndex >= 50 && rect.dataIndex < 50 + contentPoolData.length) {
-            dataItem = contentPoolData[rect.dataIndex - 50].desc || null;
-          } else if (rect.dataIndex >= 100) {
-            dataItem = { type: 'empty', id: `fill-${rect.dataIndex}`, width: rect.w, height: rect.h, depthOffset: rect.depthOffset };
-          }
-
-          if (!dataItem) dataItem = { type: 'empty', id: 'unknown', width: rect.w, height: rect.h, depthOffset: rect.depthOffset };
+          const dataItem: GridItemData = getDataItem(rect.dataIndex) ?? {
+            type: 'empty',
+            id: rect.dataIndex >= 100 ? `fill-${rect.dataIndex}` : 'unknown',
+            width: rect.w,
+            height: rect.h,
+            depthOffset: rect.depthOffset,
+          };
+          const illustItem = dataItem.illustrationItems?.[0];
           const uid = `tile-${idx}-rect-${rect.dataIndex}`;
 
           // Use lightweight EmptyBlock for filler rects (no useFrame overhead)
@@ -820,45 +883,18 @@ export function InfiniteWall({
           );
         })}
         {/* Static decorative elements - displayed once per tile but they loop with the wall */}
-        <AcrylicKeyHolder 
-          position={isMobile ? [-1.3, -2.2, 0.5] : [-1.5, -1.8, 0.5]} 
-          iconUrl={`${BASE_URL}x_logo.png`} 
-          linkUrl="https://x.com/mina_Root" 
-          timeOffset={0}
-          isModalOpen={isModalOpen}
-        />
-        <AcrylicKeyHolder 
-          position={isMobile ? [-0.6, -2.2, 0.55] : [-0.7, -1.8, 0.55]} 
-          iconUrl={`${BASE_URL}pixiv_icon.png`} 
-          logoUrl={`${BASE_URL}pixiv_logo.png`} 
-          linkUrl="https://www.pixiv.net/users/87371443" 
-          timeOffset={0.5}
-          isModalOpen={isModalOpen}
-        />
-        <AcrylicKeyHolder 
-          position={isMobile ? [0.3, -2.2, 0.45] : [0.3, -1.8, 0.45]} 
-          iconUrl={`${BASE_URL}skeb.svg`} 
-          linkUrl="https://skeb.jp/@mina_Root" 
-          iconSize={[2, 0.6]}
-          timeOffset={1.0}
-          isModalOpen={isModalOpen}
-        />
-        <AcrylicKeyHolder 
-          position={isMobile ? [-1.0, -3.2, 0.58] : [1.3, -1.8, 0.58]} 
-          iconUrl={`${BASE_URL}soundcloud.png`} 
-          linkUrl="https://soundcloud.com/mina_root" 
-          iconSize={[1.6, 0.8]}
-          timeOffset={1.5}
-          isModalOpen={isModalOpen}
-        />
-        <AcrylicKeyHolder 
-          position={isMobile ? [0.2, -3.2, 0.5] : [2.6, -1.8, 0.5]} 
-          iconUrl={`${BASE_URL}pixivfanbox.png`} 
-          linkUrl="https://mina-root.fanbox.cc/" 
-          iconSize={[2.8, 0.4]}
-          timeOffset={2.0}
-          isModalOpen={isModalOpen}
-        />
+        {SOCIAL_LINKS.map((link) => (
+          <AcrylicKeyHolder
+            key={link.id}
+            position={isMobile ? link.mobilePosition : link.desktopPosition}
+            iconUrl={resolvePublicAsset(link.iconPath)}
+            logoUrl={link.logoPath ? resolvePublicAsset(link.logoPath) : undefined}
+            linkUrl={link.url}
+            iconSize={link.iconSize}
+            timeOffset={link.timeOffset}
+            isModalOpen={isModalOpen}
+          />
+        ))}
       </group>
     );
 
@@ -869,24 +905,9 @@ export function InfiniteWall({
       {Array.from({ length: 9 }).map((_, i) => renderTile(i))}
       {/* Global Embed Layer: each content block appears only ONCE globally */}
       {layout.map((rect) => {
-        let dataItem: GridItemData | null = null;
-        let illustItem: IllustrationItem | undefined;
-
-        if (rect.dataIndex >= 80 && rect.dataIndex < 80 + requestTextDataArray.length) {
-          dataItem = requestTextDataArray[rect.dataIndex - 80];
-        } else if (rect.dataIndex >= 90 && rect.dataIndex < 90 + termsTextDataArray.length + reportTextDataArray.length) {
-          if (rect.dataIndex === 90) dataItem = termsTextDataArray[0];
-          else if (rect.dataIndex === 91) dataItem = reportTextDataArray[0];
-        } else if (rect.dataIndex < 10) {
-          dataItem = aboutData[rect.dataIndex] || null;
-        } else if (rect.dataIndex >= 20 && rect.dataIndex < 20 + contentPoolData.length) {
-          dataItem = contentPoolData[rect.dataIndex - 20].content;
-          illustItem = dataItem?.illustrationItems?.[0]; 
-        } else if (rect.dataIndex >= 50 && rect.dataIndex < 50 + contentPoolData.length) {
-          dataItem = contentPoolData[rect.dataIndex - 50].desc || null;
-        }
-
+        const dataItem = getDataItem(rect.dataIndex);
         if (!dataItem) return null;
+        const illustItem = dataItem.illustrationItems?.[0];
         const needsHtml = illustItem?.type === 'youtube' || illustItem?.type === 'soundcloud' || dataItem.type === 'about_name' || dataItem.type === 'about_text' || dataItem.type === 'usage_report';
         if (!needsHtml) return null;
 
