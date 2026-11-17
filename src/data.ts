@@ -9,7 +9,7 @@ export interface IllustrationItem {
   trackId?: string;
 }
 
-export type ContentType = 'image' | 'youtube' | 'soundcloud' | 'project' | 'contact' | 'empty' | 'illustration_folder' | 'about_name' | 'about_icon' | 'about_text' | 'pagination' | 'usage_report' | 'booth_item';
+export type ContentType = 'image' | 'youtube' | 'soundcloud' | 'empty' | 'about_name' | 'about_icon' | 'about_text' | 'usage_report' | 'booth_item';
 
 const BASE_URL = import.meta.env.BASE_URL;
 const resolveAsset = (path: string) => {
@@ -31,9 +31,6 @@ export interface GridItemData {
   height: number; // Grid units height
   depthOffset: number; // Z-axis offset for the irregular wall effect
   illustrationItems?: IllustrationItem[]; // items for the illustration folder blocks
-  currentPage?: number;
-  totalPages?: number;
-  onPageChange?: (page: number) => void;
 }
 
 // ユーザーが編集しやすいように、個々のイラストコンテンツ一覧を独立した変数に定義します。
@@ -138,7 +135,7 @@ illustrationsData.forEach((illus, i) => {
       title: illus.title,
       width: w,
       height: h,
-      depthOffset: Math.random() * 0.3,
+      depthOffset: ((i * 17) % 30) / 100,
       illustrationItems: [illus]
     },
     desc: {
@@ -147,7 +144,7 @@ illustrationsData.forEach((illus, i) => {
       description: illus.title || illus.caption,
       width: 1.2,
       height: 1.0,
-      depthOffset: Math.random() * 0.3
+      depthOffset: ((i * 17 + 11) % 30) / 100
     }
   });
 });
@@ -163,7 +160,7 @@ discographyData.forEach((song, i) => {
       title: song.title,
       width: song.aspectRatio > 2 ? 3.0 : 2.4, // 3.0 for soundcloud, 2.4 for youtube
       height: song.aspectRatio > 2 ? 1.0 : 1.35,
-      depthOffset: Math.random() * 0.3,
+      depthOffset: ((i * 19 + 7) % 30) / 100,
       illustrationItems: [song]
     },
     desc: {
@@ -172,7 +169,7 @@ discographyData.forEach((song, i) => {
       description: song.title || song.caption,
       width: 1.2,
       height: 1.0,
-      depthOffset: Math.random() * 0.3
+      depthOffset: ((i * 19 + 13) % 30) / 100
     }
   });
 });
@@ -314,7 +311,7 @@ boothDataArray.forEach((item, i) => {
       id: `booth-c-${i}`,
       width: 1.8,  // Square size
       height: 1.8,
-      depthOffset: Math.random() * 0.3,
+      depthOffset: ((i * 23 + 5) % 30) / 100,
     },
     desc: {
       id: `booth-d-${i}`,
@@ -322,15 +319,8 @@ boothDataArray.forEach((item, i) => {
       description: item.title,
       width: 1.2,
       height: 1.0,
-      depthOffset: Math.random() * 0.3
+      depthOffset: ((i * 23 + 17) % 30) / 100
     }
   });
 });
-
-
-// Fallback logic
-export const portfolioData: GridItemData[] = [
-  ...contentPoolData.map(c => c.content)
-];
-
 

@@ -1,12 +1,12 @@
 import { useFrame } from '@react-three/fiber';
-import { useMemo, useRef, useState, Suspense, useEffect } from 'react';
+import { useCallback, useMemo, useRef, useState, Suspense, useEffect, useLayoutEffect } from 'react';
 import * as THREE from 'three';
 import { Html, Image as DreiImage } from '@react-three/drei';
 import { aboutData, contentPoolData, requestTextDataArray, termsTextDataArray, reportTextDataArray, type GridItemData, type IllustrationItem } from '../data';
 import { THEME } from '../theme';
 import { PaperMaterial } from './PaperMaterial';
 import { MetalMaterial } from './MetalMaterial';
-const BASE_URL = import.meta.env.BASE_URL;
+import { SocialLinks } from './SocialLinks';
 
 // --- Types & Constants ---
 interface Rect {
@@ -19,71 +19,12 @@ interface Rect {
   isContentEligible: boolean;
 }
 
-interface SocialLink {
-  id: string;
-  desktopPosition: [number, number, number];
-  mobilePosition: [number, number, number];
-  iconPath: string;
-  logoPath?: string;
-  url: string;
-  iconSize?: [number, number];
-  timeOffset: number;
-}
-
-type WallMaterial = THREE.MeshStandardMaterial & {
-  uniforms?: {
-    uLightPos: { value: THREE.Vector3 };
-  };
-};
-
-type OverlayObject = THREE.Object3D & {
-  material?: THREE.Material | THREE.Material[];
-  fillOpacity?: number;
-};
-
 const TILE_W = THEME.layout.tileWidth;
 const TILE_H = THEME.layout.tileHeight;
 const MIN_BLOCK_SIZE = THEME.layout.minBlockSize;
-
-const SOCIAL_LINKS: SocialLink[] = [
-  {
-    id: 'x',
-    desktopPosition: [-1.5, -1.8, 0.5],
-    mobilePosition: [-1.3, -2.2, 0.5],
-    iconPath: 'x_logo.png',
-    url: 'https://x.com/mina_Root',
-    timeOffset: 0,
-  },
-  {
-    id: 'pixiv',
-    desktopPosition: [-0.7, -1.8, 0.55],
-    mobilePosition: [-0.6, -2.2, 0.55],
-    iconPath: 'pixiv_icon.png',
-    logoPath: 'pixiv_logo.png',
-    url: 'https://www.pixiv.net/users/87371443',
-    timeOffset: 0.5,
-  },
-  {
-    id: 'skeb',
-    desktopPosition: [0.3, -1.8, 0.45],
-    mobilePosition: [0.3, -2.2, 0.45],
-    iconPath: 'skeb.svg',
-    url: 'https://skeb.jp/@mina_Root',
-    iconSize: [2, 0.6],
-    timeOffset: 1,
-  },
-  {
-    id: 'soundcloud',
-    desktopPosition: [1.3, -1.8, 0.58],
-    mobilePosition: [-1, -3.2, 0.58],
-    iconPath: 'soundcloud.png',
-    url: 'https://soundcloud.com/mina_root',
-    iconSize: [1.6, 0.8],
-    timeOffset: 1.5,
-  },
-];
-
-const resolvePublicAsset = (path: string) => `${BASE_URL}${path}`;
+const TILE_GRID_SIZE = THEME.layout.macroTileGridSize;
+const TILE_GRID_OFFSET = Math.floor(TILE_GRID_SIZE / 2);
+const TILE_COUNT = TILE_GRID_SIZE ** 2;
 
 function intersects(r1: Pick<Rect, 'x' | 'y' | 'w' | 'h'>, r2: Pick<Rect, 'x' | 'y' | 'w' | 'h'>) {
   return !(r2.x >= r1.x + r1.w || r2.x + r2.w <= r1.x || r2.y >= r1.y + r1.h || r2.y + r2.h <= r1.y);
@@ -105,11 +46,22 @@ function getDataItem(dataIndex: number): GridItemData | null {
   return null;
 }
 
+function createSeededRandom(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = seed + 0x6d2b79f5 | 0;
+    let value = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    value = value + Math.imul(value ^ value >>> 7, 61 | value) ^ value;
+    return ((value ^ value >>> 14) >>> 0) / 4294967296;
+  };
+}
+
 // --- Layout Logic ---
 function generateMondrianLayout(width: number, height: number, isMobile: boolean): Rect[] {
   const rects: Rect[] = [];
   const prePlaced: Rect[] = [];
   const about = isMobile ? THEME.aboutMobile : THEME.aboutDesktop;
+  const random = createSeededRandom(isMobile ? 0x4d4f4249 : 0x4445534b);
 
   // Indices mapping:
   // 0,1,2 = About
@@ -136,7 +88,7 @@ function generateMondrianLayout(width: number, height: number, isMobile: boolean
     // Fixed placement for new trigger blocks
     const reqItem = requestTextDataArray[0];
     prePlaced.push({ 
-      x: 4.5 + Math.random() * 0.5, 
+      x: 4.5 + random() * 0.5,
       y: -1.0, 
       w: reqItem.width, 
       h: reqItem.height, 
@@ -147,7 +99,7 @@ function generateMondrianLayout(width: number, height: number, isMobile: boolean
 
     const termsItem = termsTextDataArray[0];
     prePlaced.push({ 
-      x: -6.0 + Math.random() * 0.5, 
+      x: -6.0 + random() * 0.5,
       y: -1.0, 
       w: termsItem.width, 
       h: termsItem.height, 
@@ -158,7 +110,7 @@ function generateMondrianLayout(width: number, height: number, isMobile: boolean
 
     const reportItem = reportTextDataArray[0];
     prePlaced.push({ 
-      x: -6.0 + Math.random() * 0.5 + 0.5, 
+      x: -6.0 + random() * 0.5 + 0.5,
       y: -1.0 - reportItem.height - 0.2, 
       w: reportItem.width, 
       h: reportItem.height, 
@@ -221,25 +173,25 @@ function generateMondrianLayout(width: number, height: number, isMobile: boolean
     let attempts = 0;
     while (!placed && attempts < 2000) {
       attempts++;
-      const cx = snap((Math.random() - 0.5) * width);
-      const cy = snap((Math.random() - 0.5) * height);
+      const cx = snap((random() - 0.5) * width);
+      const cy = snap((random() - 0.5) * height);
       
       let dx = cx, dy = cy;
       if (def.dw > 0 && def.dh > 0) {
         if (def.type === 'h') {
           dy = snap(cy - def.dh - 0.2); // Below content
-          dx = snap(cx + (def.w - def.dw) * Math.random()); // Within content width
+          dx = snap(cx + (def.w - def.dw) * random()); // Within content width
         } else {
-          dx = snap(Math.random() > 0.5 ? cx + def.w + 0.2 : cx - def.dw - 0.2); // Right or left
-          dy = snap(cy + (def.h - def.dh) * Math.random()); // Within content height
+          dx = snap(random() > 0.5 ? cx + def.w + 0.2 : cx - def.dw - 0.2); // Right or left
+          dy = snap(cy + (def.h - def.dh) * random()); // Within content height
         }
       }
 
-      const cRect = { x: cx, y: cy, w: def.w, h: def.h, dataIndex: def.dataIndex, depthOffset: Math.random() * THEME.block.randomDepthRange, isContentEligible: false };
+      const cRect = { x: cx, y: cy, w: def.w, h: def.h, dataIndex: def.dataIndex, depthOffset: random() * THEME.block.randomDepthRange, isContentEligible: false };
       const combined = [cRect];
       let dRect;
       if (def.dw > 0 && def.dh > 0) {
-        dRect = { x: dx, y: dy, w: def.dw, h: def.dh, dataIndex: def.descIndex, depthOffset: Math.random() * THEME.block.randomDepthRange, isContentEligible: false };
+        dRect = { x: dx, y: dy, w: def.dw, h: def.dh, dataIndex: def.descIndex, depthOffset: random() * THEME.block.randomDepthRange, isContentEligible: false };
         combined.push(dRect);
       }
 
@@ -325,34 +277,34 @@ function generateMondrianLayout(width: number, height: number, isMobile: boolean
   function splitEmpty(x: number, y: number, w: number, h: number) {
     if (w <= 0 || h <= 0) return;
     if (w <= MIN_BLOCK_SIZE * 1.5 && h <= MIN_BLOCK_SIZE * 1.5) {
-      rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: Math.random() * THEME.block.randomDepthRange, isContentEligible: true });
+      rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: random() * THEME.block.randomDepthRange, isContentEligible: true });
       return;
     }
     // Force subdivision if block is too large to avoid huge voids
     const tooLarge = w > 4 || h > 4;
-    if (!isMobile && w * h > 4 && !tooLarge && Math.random() < 0.1) {
-      rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: Math.random() * THEME.block.randomDepthRange, isContentEligible: true });
+    if (!isMobile && w * h > 4 && !tooLarge && random() < 0.1) {
+      rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: random() * THEME.block.randomDepthRange, isContentEligible: true });
       return;
     }
 
-    let splitHorizontally = Math.random() > 0.5;
+    let splitHorizontally = random() > 0.5;
     if (w / h > 6) splitHorizontally = false;
     else if (h / w > 6) splitHorizontally = true;
 
     if (splitHorizontally) {
-      const ratio = 0.2 + Math.random() * 0.6;
+      const ratio = 0.2 + random() * 0.6;
       const sh = h * ratio;
       if (sh < MIN_BLOCK_SIZE || h - sh < MIN_BLOCK_SIZE) {
-        rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: Math.random() * THEME.block.randomDepthRange, isContentEligible: true });
+        rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: random() * THEME.block.randomDepthRange, isContentEligible: true });
       } else {
         splitEmpty(x, y, w, sh);
         splitEmpty(x, y + sh, w, h - sh);
       }
     } else {
-      const ratio = 0.2 + Math.random() * 0.6;
+      const ratio = 0.2 + random() * 0.6;
       const sw = w * ratio;
       if (sw < MIN_BLOCK_SIZE || w - sw < MIN_BLOCK_SIZE) {
-        rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: Math.random() * THEME.block.randomDepthRange, isContentEligible: true });
+        rects.push({ x, y, w, h, dataIndex: emptyIndex++, depthOffset: random() * THEME.block.randomDepthRange, isContentEligible: true });
       } else {
         splitEmpty(x, y, sw, h);
         splitEmpty(x + sw, y, w - sw, h);
@@ -382,7 +334,6 @@ function generateMondrianLayout(width: number, height: number, isMobile: boolean
 
 // --- Constants for materials ---
 const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
-const LIGHT_POS_V = new THREE.Vector3(...THEME.colors.directLightPos);
 
 // --- Deterministic Float Utility ---
 function getBlockFloat(idx: number, clock: number) {
@@ -433,46 +384,61 @@ function useEngraveTexture(text: string, font: string) {
   }, [text, font]);
 }
 
-function EmptyBlock({ rect }: { rect: Rect }) {
-  const meshRef = useRef<THREE.Mesh>(null);
-  const matRef = useRef<WallMaterial>(null);
-  const cx = rect.x + rect.w / 2;
-  const cy = rect.y + rect.h / 2;
+function EmptyBlockBatch({ rects, color }: { rects: Rect[]; color: string }) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
 
-  useFrame(({ camera }) => {
-    if (matRef.current?.uniforms) {
-      matRef.current.uniforms.uLightPos.value.set(
-        camera.position.x + THEME.colors.cameraPointLightOffset[0],
-        camera.position.y + THEME.colors.cameraPointLightOffset[1],
-        camera.position.z + THEME.colors.cameraPointLightOffset[2]
+  useLayoutEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+
+    rects.forEach((rect, index) => {
+      position.set(
+        rect.x + rect.w / 2,
+        rect.y + rect.h / 2,
+        -rect.depthOffset - (THEME.block.totalThickness / 2 - THEME.block.surfaceOffset),
       );
-    }
-  });
+      scale.set(rect.w, rect.h, THEME.block.totalThickness);
+      matrix.compose(position, rotation, scale);
+      mesh.setMatrixAt(index, matrix);
+    });
 
-  const color = rect.dataIndex % 4 === 0 ? THEME.colors.blockEmptyAccent : THEME.colors.blockEmpty;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+  }, [rects]);
+
+  if (rects.length === 0) return null;
 
   return (
-    <mesh 
-      ref={meshRef}
-      position={[cx, cy, -rect.depthOffset - (THEME.block.totalThickness / 2 - THEME.block.surfaceOffset)]} 
-      scale={[rect.w, rect.h, THEME.block.totalThickness]}
-      geometry={BOX_GEO}
-      castShadow
-      receiveShadow
-    >
-      <PaperMaterial 
-        ref={matRef} 
-        color={color} 
-        uGrainScale={THEME.materials.paper.grainScale} 
-        uGrainIntensity={THEME.materials.paper.grainIntensity} 
+    <instancedMesh ref={meshRef} args={[BOX_GEO, undefined, rects.length]} castShadow receiveShadow>
+      <PaperMaterial
+        color={color}
+        uGrainScale={THEME.materials.paper.grainScale}
+        uGrainIntensity={THEME.materials.paper.grainIntensity}
         uRoughness={THEME.materials.paper.roughness}
-        uLightIntensity={THEME.colors.cameraPointLightIntensity} 
-        uAmbientIntensity={THEME.colors.ambientLight}
-        uDirectLightIntensity={THEME.colors.directLight}
-        uDirectLightPos={LIGHT_POS_V}
-        uEnvironmentIntensity={THEME.colors.environmentIntensity}
       />
-    </mesh>
+    </instancedMesh>
+  );
+}
+
+function EmptyBlocks({ rects }: { rects: Rect[] }) {
+  const [accentRects, defaultRects] = useMemo(() => {
+    const accent: Rect[] = [];
+    const standard: Rect[] = [];
+    rects.forEach((rect) => (rect.dataIndex % 4 === 0 ? accent : standard).push(rect));
+    return [accent, standard];
+  }, [rects]);
+
+  return (
+    <>
+      <EmptyBlockBatch rects={defaultRects} color={THEME.colors.blockEmpty} />
+      <EmptyBlockBatch rects={accentRects} color={THEME.colors.blockEmptyAccent} />
+    </>
   );
 }
 
@@ -488,15 +454,48 @@ interface WallBlockProps {
   onReportClick?: (url: string) => void;
   isModalOpen?: boolean;
   engraveTexture?: THREE.Texture | null;
+  registerAnimation: (id: string, state: WallBlockAnimation) => () => void;
 }
 
-function WallBlock({ uid, rect, data, onClick, illustrationItem, onIllustrationClick, onTextClick, onReportClick, isModalOpen, engraveTexture }: WallBlockProps) {
+interface WallBlockAnimation {
+  mesh: THREE.Mesh | null;
+  rect: Rect;
+  isContentHost: boolean;
+  isProfileAbout: boolean;
+  hovered: boolean;
+  isModalOpen: boolean;
+  targetScaleZ: number;
+}
+
+function animateWallBlock(state: WallBlockAnimation, elapsedTime: number) {
+  const mesh = state.mesh;
+  if (!mesh) return;
+
+  const finalTargetScaleZ = THEME.block.totalThickness * state.targetScaleZ;
+  mesh.scale.z = THREE.MathUtils.lerp(mesh.scale.z, finalTargetScaleZ, 0.15);
+
+  let floatingZ = 0;
+  const { z, offset } = getBlockFloat(state.rect.dataIndex, elapsedTime);
+  if (state.isContentHost && !state.isProfileAbout && !state.hovered && !state.isModalOpen) {
+    floatingZ = z;
+  }
+  const contentOffset = state.isContentHost && !state.isProfileAbout
+    ? offset
+    : state.hovered ? 0.2 : 0;
+  const targetZ =
+    -state.rect.depthOffset +
+    contentOffset +
+    floatingZ +
+    THEME.block.surfaceOffset -
+    mesh.scale.z / 2;
+
+  mesh.position.z = THREE.MathUtils.lerp(mesh.position.z, targetZ, 0.1);
+}
+
+function WallBlock({ uid, rect, data, onClick, illustrationItem, onIllustrationClick, onTextClick, onReportClick, isModalOpen = false, engraveTexture, registerAnimation }: WallBlockProps) {
   const meshRef = useRef<THREE.Mesh>(null);
-  const matRef = useRef<WallMaterial>(null);
-  const overlaysRef = useRef<THREE.Group>(null);
   const pointerDownPos = useRef<{ x: number, y: number } | null>(null);
   const [hovered, setHovered] = useState(false);
-  const opacityRef = useRef(0);
 
   const isProfileAbout = data.id?.startsWith('about-');
   const isContentHost = illustrationItem || data.type !== 'empty';
@@ -514,61 +513,38 @@ function WallBlock({ uid, rect, data, onClick, illustrationItem, onIllustrationC
 
   const isThemedAbout = isProfileAbout || isLargeText; 
   const showContent = isContentHost;
-  const targetOpacity = showContent ? 1 : 0;
-
-  useFrame(({ camera, clock }) => {
-    if (!meshRef.current) return;
-    const fPos = 0.1, fSca = 0.15, fOpa = 0.2;
-
-    const finalTargetScaleZ = THEME.block.totalThickness * targetScaleZ;
-    meshRef.current.scale.z = THREE.MathUtils.lerp(meshRef.current.scale.z, finalTargetScaleZ, fSca);
-
-    let zFloating = 0;
-    const { z: fZ, offset: fOff } = getBlockFloat(rect.dataIndex, clock.elapsedTime);
-    if (isContentHost && !isProfileAbout && !hovered && !isModalOpen) {
-      zFloating = fZ;
-    }
-    const zOff = (isContentHost && !isProfileAbout) ? fOff : (hovered ? 0.2 : 0);
-
-    const thickness = meshRef.current.scale.z;
-    // Position adjusted so front face remains consistent while block extends deep into background
-    const targetZ = -rect.depthOffset + zOff + zFloating + THEME.block.surfaceOffset - (thickness / 2);
-    meshRef.current.position.z = THREE.MathUtils.lerp(meshRef.current.position.z, targetZ, fPos);
-
-    opacityRef.current = THREE.MathUtils.lerp(opacityRef.current, targetOpacity, fOpa);
-    if (matRef.current) {
-      if (matRef.current.uniforms) {
-        matRef.current.uniforms.uLightPos.value.set(
-          camera.position.x + THEME.colors.cameraPointLightOffset[0],
-          camera.position.y + THEME.colors.cameraPointLightOffset[1],
-          camera.position.z + THEME.colors.cameraPointLightOffset[2]
-        );
-      }
-      matRef.current.opacity = opacityRef.current;
-      matRef.current.transparent = true;
-    }
-
-    if (overlaysRef.current) {
-      overlaysRef.current.traverse((c) => {
-        const overlay = c as OverlayObject;
-        if (overlay.material) {
-          const materials = Array.isArray(overlay.material) ? overlay.material : [overlay.material];
-          materials.forEach((material) => {
-            material.transparent = true;
-            material.opacity = opacityRef.current;
-          });
-          if (overlay.fillOpacity !== undefined) overlay.fillOpacity = opacityRef.current;
-        }
-      });
-    }
+  const animation = useRef<WallBlockAnimation>({
+    mesh: null,
+    rect,
+    isContentHost: Boolean(isContentHost),
+    isProfileAbout: Boolean(isProfileAbout),
+    hovered,
+    isModalOpen,
+    targetScaleZ,
   });
+
+  useLayoutEffect(() => {
+    Object.assign(animation.current, {
+      rect,
+      isContentHost: Boolean(isContentHost),
+      isProfileAbout: Boolean(isProfileAbout),
+      hovered,
+      isModalOpen,
+      targetScaleZ,
+    });
+  }, [hovered, isContentHost, isModalOpen, isProfileAbout, rect, targetScaleZ]);
+
+  useEffect(() => registerAnimation(uid, animation.current), [registerAnimation, uid]);
 
   const cx = rect.x + rect.w / 2;
   const cy = rect.y + rect.h / 2;
 
   return (
     <mesh
-      ref={meshRef}
+      ref={(mesh) => {
+        meshRef.current = mesh;
+        animation.current.mesh = mesh;
+      }}
       position={[cx, cy, 0]}
       scale={[rect.w, rect.h, THEME.block.surfaceOffset]} 
       geometry={BOX_GEO}
@@ -614,22 +590,15 @@ function WallBlock({ uid, rect, data, onClick, illustrationItem, onIllustrationC
       }}
     >
       <MetalMaterial
-        ref={matRef}
         color={showContent ? (isThemedAbout ? THEME.colors.blockAbout : THEME.colors.blockDefault) : THEME.colors.blockEmpty}
         uGrainScale={showContent ? THEME.materials.metal.grainScale : THEME.materials.metalEmpty.grainScale}
         uGrainIntensity={showContent ? THEME.materials.metal.grainIntensity : THEME.materials.metalEmpty.grainIntensity}
         uRoughness={showContent ? THEME.materials.metal.roughness : THEME.materials.metalEmpty.roughness}
         uMetalness={showContent ? THEME.materials.metal.metalness : THEME.materials.metalEmpty.metalness}
-        uLightIntensity={THEME.colors.cameraPointLightIntensity}
-        uAmbientIntensity={THEME.colors.ambientLight}
-        uDirectLightIntensity={THEME.colors.directLight}
-        uDirectLightPos={LIGHT_POS_V}
-        uEnvironmentIntensity={THEME.colors.environmentIntensity}
         uHeightMap={data.type === 'about_name' ? engraveTexture : null}
         uEngraveIntensity={data.type === 'about_name' ? 1.0 : 0.0}
-        transparent
       />
-      <group ref={overlaysRef} scale={[1/rect.w, 1/rect.h, 1]}>
+      <group scale={[1/rect.w, 1/rect.h, 1]}>
         {/* Only render 3D Image (Texture-based) in tiles. Heavy Html removed. */}
         {illustrationItem && (illustrationItem.type === 'image' || !illustrationItem.type) && (
           <Suspense fallback={null}>
@@ -638,7 +607,7 @@ function WallBlock({ uid, rect, data, onClick, illustrationItem, onIllustrationC
               scale={[rect.w, rect.h]} 
               position={[0, 0, 0.505]} 
               transparent 
-              opacity={0} 
+              opacity={1}
               toneMapped={false}
               zoom={data.type === 'about_icon' ? 1.333 : 1}
             />
@@ -712,108 +681,6 @@ function IndependentEmbed({ rect, data, illustrationItem, isMobile }: { rect: Re
   );
 }
 
-function AcrylicKeyHolder({ position, iconUrl, logoUrl, linkUrl, iconSize = [0.8, 0.8], timeOffset = 0, isModalOpen }: { position: [number, number, number], iconUrl: string, logoUrl?: string, linkUrl: string, iconSize?: [number, number], timeOffset?: number, isModalOpen?: boolean }) {
-  const groupRef = useRef<THREE.Group>(null);
-  const logoGroupRef = useRef<THREE.Group>(null);
-  const pointerDownPos = useRef<{ x: number, y: number } | null>(null);
-  
-  const iconTex = useMemo(() => new THREE.TextureLoader().load(iconUrl), [iconUrl]);
-  const logoTex = useMemo(() => logoUrl ? new THREE.TextureLoader().load(logoUrl) : null, [logoUrl]);
-
-  useFrame(({ clock }) => {
-    const t = clock.elapsedTime + timeOffset;
-    if (groupRef.current) {
-      // Main sway - side-to-side and depth
-      groupRef.current.rotation.z = Math.sin(t * 1.5) * 0.15;
-      groupRef.current.rotation.x = Math.sin(t * 0.8) * 0.12; // Increased depth sway
-    }
-    if (logoGroupRef.current) {
-      // Secondary sway for the logo part
-      logoGroupRef.current.rotation.z = Math.sin(t * 2.2) * 0.12;
-      logoGroupRef.current.rotation.x = Math.sin(t * 1.2) * 0.08;
-    }
-  });
-
-  const acrylicMat = (tex: THREE.Texture) => (
-    <meshPhysicalMaterial 
-      map={tex}
-      transparent
-      alphaTest={0.1}
-      side={THREE.DoubleSide}
-      roughness={0.02}
-      metalness={0.1} // Slightly more reflective
-      transmission={0.95}
-      thickness={0.05}
-      ior={1.49}
-      clearcoat={1.0}
-      clearcoatRoughness={0.0}
-      envMapIntensity={2.0} // Increased luster
-    />
-  );
-
-  return (
-    <group 
-      position={position}
-      onPointerOver={(e) => { e.stopPropagation(); if (!isModalOpen) document.body.classList.add('is-hovering-block'); }}
-      onPointerOut={() => { document.body.classList.remove('is-hovering-block'); }}
-      onPointerDown={(e) => {
-        pointerDownPos.current = { x: e.clientX, y: e.clientY };
-      }}
-      onClick={(e) => { 
-        if (pointerDownPos.current) {
-          const dx = e.clientX - pointerDownPos.current.x;
-          const dy = e.clientY - pointerDownPos.current.y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist > 10) return;
-        }
-        e.stopPropagation(); 
-        window.open(linkUrl, '_blank'); 
-      }}
-    >
-      <group scale={0.48}> {/* Smaller scale as requested */}
-        {/* Wall Hook (Protrusion) - Deep cylinder to prevent gaps */}
-        <mesh position={[0, 0, -2.0]} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.05, 0.05, 4.0, 16]} />
-          <meshStandardMaterial color="#b3f0ff" metalness={0.8} roughness={0.2} />
-        </mesh>
-
-        {/* Main swinging group (pivoted at top) */}
-        <group ref={groupRef} position={[0, -0.1, 0]}>
-          {/* Top Ring */}
-          <mesh position={[0, 0, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
-            <torusGeometry args={[0.08, 0.015, 16, 32]} />
-            <meshStandardMaterial color="#ccc" metalness={0.9} roughness={0.1} />
-          </mesh>
-
-          {/* Icon Block */}
-          <mesh position={[0, -iconSize[1] / 2 - 0.1, 0]} castShadow receiveShadow>
-            <planeGeometry args={[iconSize[0], iconSize[1]]} />
-            {acrylicMat(iconTex)}
-          </mesh>
-
-          {logoTex && (
-            <group position={[0, -iconSize[1] - 0.1, 0]}>
-              <mesh rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
-                <torusGeometry args={[0.06, 0.012, 16, 32]} />
-                <meshStandardMaterial color="#ccc" metalness={0.9} roughness={0.1} />
-              </mesh>
-
-              {/* Logo swinging group */}
-              <group ref={logoGroupRef} position={[0, -0.1, 0]}>
-                {/* Logo Block */}
-                <mesh position={[0, -0.4, 0]} castShadow receiveShadow>
-                  <planeGeometry args={[1.2, 0.45]} />
-                  {acrylicMat(logoTex)}
-                </mesh>
-              </group>
-            </group>
-          )}
-        </group>
-      </group>
-    </group>
-  );
-}
-
 // --- Main Component: InfiniteWall ---
 export function InfiniteWall({ 
   onIllustrationClick, 
@@ -836,16 +703,28 @@ export function InfiniteWall({
 
   const engraveTexture = useEngraveTexture("ミナモト", "'WDXL Lubrifont JP N'");
   const layout = useMemo(() => generateMondrianLayout(TILE_W, TILE_H, isMobile), [isMobile]);
+  const emptyRects = useMemo(
+    () => layout.filter((rect) => rect.dataIndex >= 100 || (rect.dataIndex < 10 && !getDataItem(rect.dataIndex))),
+    [layout],
+  );
   const tilesRef = useRef<THREE.Group[]>([]);
+  const wallAnimationsRef = useRef(new Map<string, WallBlockAnimation>());
 
-  useFrame(({ camera }) => {
+  const registerAnimation = useCallback((id: string, state: WallBlockAnimation) => {
+    wallAnimationsRef.current.set(id, state);
+    return () => wallAnimationsRef.current.delete(id);
+  }, []);
+
+  useFrame(({ camera, clock }) => {
     const cx = Math.round(camera.position.x / TILE_W) * TILE_W;
     const cy = Math.round(camera.position.y / TILE_H) * TILE_H;
     tilesRef.current.forEach((g, i) => {
       if (!g) return;
-      const ox = (i % 3) - 1, oy = Math.floor(i / 3) - 1;
+      const ox = (i % TILE_GRID_SIZE) - TILE_GRID_OFFSET;
+      const oy = Math.floor(i / TILE_GRID_SIZE) - TILE_GRID_OFFSET;
       g.position.set(cx + ox * TILE_W, cy + oy * TILE_H, 0);
     });
+    wallAnimationsRef.current.forEach((state) => animateWallBlock(state, clock.elapsedTime));
   });
 
   const handleBlockClick = () => {};
@@ -853,6 +732,7 @@ export function InfiniteWall({
   const renderTile = (idx: number) => {
     return (
       <group key={idx} ref={(el) => (tilesRef.current[idx] = el as THREE.Group)}>
+        <EmptyBlocks rects={emptyRects} />
         {layout.map((rect) => {
           const dataItem: GridItemData = getDataItem(rect.dataIndex) ?? {
             type: 'empty',
@@ -865,9 +745,7 @@ export function InfiniteWall({
           const uid = `tile-${idx}-rect-${rect.dataIndex}`;
 
           // Use lightweight EmptyBlock for filler rects (no useFrame overhead)
-          if (rect.dataIndex >= 100 || (rect.dataIndex < 10 && dataItem.type === 'empty')) {
-            return <EmptyBlock key={uid} rect={rect} />;
-          }
+          if (rect.dataIndex >= 100 || (rect.dataIndex < 10 && dataItem.type === 'empty')) return null;
 
           return (
              <WallBlock
@@ -879,22 +757,11 @@ export function InfiniteWall({
               onReportClick={onReportClick}
               isModalOpen={isModalOpen}
               engraveTexture={engraveTexture}
+              registerAnimation={registerAnimation}
             />
           );
         })}
-        {/* Static decorative elements - displayed once per tile but they loop with the wall */}
-        {SOCIAL_LINKS.map((link) => (
-          <AcrylicKeyHolder
-            key={link.id}
-            position={isMobile ? link.mobilePosition : link.desktopPosition}
-            iconUrl={resolvePublicAsset(link.iconPath)}
-            logoUrl={link.logoPath ? resolvePublicAsset(link.logoPath) : undefined}
-            linkUrl={link.url}
-            iconSize={link.iconSize}
-            timeOffset={link.timeOffset}
-            isModalOpen={isModalOpen}
-          />
-        ))}
+        <SocialLinks isMobile={isMobile} isModalOpen={isModalOpen} />
       </group>
     );
 
@@ -902,7 +769,7 @@ export function InfiniteWall({
 
   return (
     <group>
-      {Array.from({ length: 9 }).map((_, i) => renderTile(i))}
+      {Array.from({ length: TILE_COUNT }).map((_, i) => renderTile(i))}
       {/* Global Embed Layer: each content block appears only ONCE globally */}
       {layout.map((rect) => {
         const dataItem = getDataItem(rect.dataIndex);
